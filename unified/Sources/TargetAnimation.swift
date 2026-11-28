@@ -57,10 +57,6 @@ extension MarkerView {
             active.withAlphaComponent(0.935*pulse).setFill()
             NSBezierPath(roundedRect:NSRect(x:p.x-1.5,y:p.y-3,width:3,height:6),xRadius:1.5,yRadius:1.5).fill()
         }
-        // Preserve the original compact coordinate/application caption.
-        let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedSystemFont(ofSize:12,weight:.medium),.foregroundColor:NSColor.white]
-        let str=caption as NSString,size=str.size(withAttributes:attrs)
-        let x=max(6,min(p.x+27,bounds.width-size.width-18)),y=max(6,min(p.y-37,bounds.height-size.height-12))
-        NSColor.black.withAlphaComponent(0.72).setFill();NSBezierPath(roundedRect:NSRect(x:x-6,y:y-5,width:size.width+12,height:size.height+10),xRadius:5,yRadius:5).fill();str.draw(at:NSPoint(x:x,y:y),withAttributes:attrs)
+        drawCaption(backgroundAlpha:0.72)
     }
 }

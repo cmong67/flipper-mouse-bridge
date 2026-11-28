@@ -1,8 +1,40 @@
 import AppKit
+import CoreText
 
 final class MarkerView:NSView {
     var point=NSPoint.zero
-    var caption=""
+    var caption="" {didSet{if caption != oldValue {captionLine=nil}}}
+    private static let captionFont=CTFontCreateWithName("Menlo" as CFString,12,nil)
+    private var captionLine:CTLine?
+
+    // Use a concrete Core Text font and CGColor, avoiding NSString's AppKit
+    // attribute conversion during drawing. Retain the shaped line between frames.
+    func drawCaption(backgroundAlpha:CGFloat) {
+        guard !caption.isEmpty,let context=NSGraphicsContext.current?.cgContext else{return}
+        let line:CTLine
+        if let cached=captionLine {line=cached}
+        else {
+            let attributes:[NSAttributedString.Key:Any]=[
+                NSAttributedString.Key(kCTFontAttributeName as String):Self.captionFont,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String):CGColor(gray:1,alpha:1)]
+            line=CTLineCreateWithAttributedString(NSAttributedString(string:caption,attributes:attributes))
+            captionLine=line
+        }
+        var ascent:CGFloat=0,descent:CGFloat=0,leading:CGFloat=0
+        let width=CGFloat(CTLineGetTypographicBounds(line,&ascent,&descent,&leading))
+        let height=ceil(ascent+descent+leading)
+        guard width.isFinite,height.isFinite else{return}
+        let x=max(6,min(point.x+27,bounds.width-width-18))
+        let y=max(6,min(point.y-37,bounds.height-height-12))
+        context.saveGState()
+        defer{context.restoreGState()}
+        context.clip(to:bounds)
+        NSColor.black.withAlphaComponent(backgroundAlpha).setFill()
+        NSBezierPath(roundedRect:NSRect(x:x-6,y:y-5,width:width+12,height:height+10),xRadius:5,yRadius:5).fill()
+        context.textMatrix = .identity
+        context.textPosition=CGPoint(x:x,y:y+descent)
+        CTLineDraw(line,context)
+    }
     var quiet=false
     var movement=0
     var motionAt=ProcessInfo.processInfo.systemUptime
@@ -17,12 +49,7 @@ final class MarkerView:NSView {
         NSColor.systemCyan.setStroke()
         let ring=NSBezierPath(ovalIn:NSRect(x:p.x-12,y:p.y-12,width:24,height:24));ring.lineWidth=1.5;ring.stroke()
         let cross=NSBezierPath();cross.move(to:NSPoint(x:p.x-25,y:p.y));cross.line(to:NSPoint(x:p.x-7,y:p.y));cross.move(to:NSPoint(x:p.x+7,y:p.y));cross.line(to:NSPoint(x:p.x+25,y:p.y));cross.move(to:NSPoint(x:p.x,y:p.y-25));cross.line(to:NSPoint(x:p.x,y:p.y-7));cross.move(to:NSPoint(x:p.x,y:p.y+7));cross.line(to:NSPoint(x:p.x,y:p.y+25));cross.lineWidth=1.5;cross.stroke()
-        let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedSystemFont(ofSize:12,weight:.medium),.foregroundColor:NSColor.white]
-        let str=caption as NSString;let size=str.size(withAttributes:attrs)
-        let x=max(6,min(p.x+27,bounds.width-size.width-18))
-        let y=max(6,min(p.y-37,bounds.height-size.height-12))
-        NSColor.black.withAlphaComponent(0.8).setFill();NSBezierPath(roundedRect:NSRect(x:x-6,y:y-5,width:size.width+12,height:size.height+10),xRadius:5,yRadius:5).fill()
-        str.draw(at:NSPoint(x:x,y:y),withAttributes:attrs)
+        drawCaption(backgroundAlpha:0.8)
     }
 }
 final class Overlay {

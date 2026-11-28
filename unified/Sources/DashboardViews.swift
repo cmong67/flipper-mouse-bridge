@@ -24,6 +24,12 @@ struct DashboardPanel<Content:View>:View {
             .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(.white.opacity(0.07)))
     }
 }
+private struct UpdateButtonStyle:ButtonStyle {
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label
+            .background(Color.white.opacity(configuration.isPressed ? 0.14:0),in:RoundedRectangle(cornerRadius:6))
+    }
+}
 struct SectionCaption:View {
     let title:String
     var body:some View {Text(title).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)}
@@ -32,6 +38,7 @@ struct DashboardView:View {
     @ObservedObject var m:Dashboard
     @ObservedObject private var firmware=FirmwareCenter.shared
     @State private var updates=false
+    @FocusState private var updateButtonFocused:Bool
     @State private var settings=false
     @State private var tab="Activity"
     private var busy:Bool {m.connected || m.connecting}
@@ -55,7 +62,7 @@ struct DashboardView:View {
         }
         .padding(14).frame(minWidth:720,minHeight:580)
         .background(Palette.background).tint(Palette.accent).preferredColorScheme(.dark)
-        .sheet(isPresented:$updates){FirmwareCenterView(center:firmware,dashboard:m)}
+        .sheet(isPresented:$updates,onDismiss:{updateButtonFocused=false}){FirmwareCenterView(center:firmware,dashboard:m)}
         .onChange(of:m.deviceVersion){if m.connected {firmware.observed(m.deviceVersion,flipper:m.isFlipper)}}
     }
     private var header:some View {
@@ -78,8 +85,15 @@ struct DashboardView:View {
                 }
                 Text("Session \(m.uptime)").font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary).monospacedDigit()
             }
-                    Button {updates=true} label:{Image(systemName:firmware.hasUpdate ? "arrow.down.circle.fill":"arrow.down.circle").font(.system(size:17)).foregroundStyle(firmware.hasUpdate ? Palette.healthy:Palette.accent)}
-                .buttonStyle(.plain).help("Device updates").accessibilityLabel("Device updates")
+            Button {updates=true} label:{
+                Image(systemName:firmware.hasUpdate ? "arrow.up.circle.fill":"arrow.up.circle")
+                    .font(.system(size:17))
+                    .foregroundStyle(firmware.hasUpdate ? Palette.healthy:Palette.accent)
+                    .frame(width:30,height:30).contentShape(RoundedRectangle(cornerRadius:6))
+            }
+            .buttonStyle(UpdateButtonStyle()).focused($updateButtonFocused)
+            .help(firmware.hasUpdate ? "Device updates available":"Device updates")
+            .accessibilityLabel("Device updates")
         }.frame(height:42)
     }
     private var connection:some View {

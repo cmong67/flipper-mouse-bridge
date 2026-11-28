@@ -1,0 +1,17 @@
+{
+  "mac": {
+    "version": "2.3.1",
+    "build": 9,
+    "file": "HID_Emu_macOS_2.3.1_build9.zip",
+    "bytes": 2201632,
+    "sha256": "a27d6b65d95951829c11a95742152e612b9ddadf687b936c928b04f9deffb7f4",
+    "executable_sha256": "05a756a43e887e728f89357f43cdaec13eab91dbc58582c7305c85f94e036c9a",
+    "icon_sha256": "6cd84cd0712b6954f3d046e5fc82ecd6aebc6a7f344af62c92ad8730773a6a35"
+  },
+  "companions": {
+    "unchanged": true,
+    "manifest": "../hid-emu-2.3/manifest.json",
+    "cardputer": "1.4.0",
+    "flipper": "1.2.0"
+  }
+}

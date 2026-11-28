@@ -11,3 +11,6 @@ swiftc -swift-version 5 Sources/FirmwareUpdate.swift Tests/firmware_test.swift -
 "$stage/firmware"
 swiftc -swift-version 5 Sources/TargetFeedback.swift Tests/target_test.swift -o "$stage/target"
 "$stage/target"
+
+swiftc -swift-version 5 Sources/TargetFeedback.swift Sources/PointerOverlay.swift Sources/TargetAnimation.swift Tests/overlay_test.swift -o "$stage/overlay"
+"$stage/overlay"

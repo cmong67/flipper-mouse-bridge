@@ -6,13 +6,15 @@ One local Mac dashboard for supervised mouse control through either **Flipper Ze
 
 | Component | Current release | Connection |
 |---|---|---|
-| HID Emu for macOS | 2.3.0, build 6 | One dashboard, selectable device |
+| HID Emu for macOS | 2.3.1, build 9 | One dashboard, selectable device |
 | Cardputer ADV companion | 1.4.0 | USB; selectable in M5Launcher |
 | Flipper Zero companion | 1.2.0 | Mac commands over Bluetooth; USB HID to host |
 
+Mac 2.3.1 replaces the pointer-caption text drawing path implicated in a reported crash. [Repair, tests and remaining limits](docs/HID-Emu-Caption-Repair-2026-11-27.md) · [Mac package checksums](releases/hid-emu-2.3.1/manifest.json). Companion versions are unchanged.
+
 ## Start
 
-Download the [Mac app ZIP](releases/hid-emu-2.3/HID_Emu_macOS_2.3.0_build6.zip), or build and install on a Mac with Xcode command-line tools: `zsh unified/build.sh --install`. Open **HID Emu** from your Applications folder. Allow Bluetooth when using Flipper, and macOS mouse-monitoring permissions if requested for observation.
+Download the [Mac app ZIP](releases/hid-emu-2.3.1/HID_Emu_macOS_2.3.1_build9.zip), or build and install on a Mac with Xcode command-line tools: `zsh unified/build.sh --install`. Open **HID Emu** from your Applications folder. Allow Bluetooth when using Flipper, and macOS mouse-monitoring permissions if requested for observation.
 
 Choose **Automatic**, **Cardputer**, or **Flipper Zero**, then Connect. Automatic prefers a recognized Cardputer when both are available; otherwise it tries Flipper. Enter your Flipper's distinctive Bluetooth name once. Generic Espressif USB names require local enrollment of your Cardputer's serial using `HIDEmu --register-cardputer SERIAL`; the app does not claim every ESP32 as a Cardputer. `--list-devices` lists recognized Cardputer ports. Selection applies when connecting; changing devices requires disconnecting first. Commands are never replayed after reconnecting.
 

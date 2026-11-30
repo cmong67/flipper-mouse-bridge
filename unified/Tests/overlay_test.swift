@@ -2,10 +2,18 @@ import AppKit
 
 @main struct OverlayTests {
     static func main() {
+        for preference in [false,true] {
+            for connected in [false,true] {
+                for ready in [false,true] {
+                    precondition(Overlay.visible(preferred:preference,connected:connected,hidReady:ready) == (preference && connected && ready))
+                }
+            }
+        }
+        print("PASS: Overlay hidden when disconnected, not ready, or toggled off")
         _ = NSApplication.shared
         let view=MarkerView(frame:NSRect(x:0,y:0,width:800,height:600))
         let image=NSImage(size:view.bounds.size)
-        let captions=["", "X 1234 · Y 567 · HID Emu", "Kingshot — 左右 ↑↓ 🖱️", String(repeating:"Long application name ",count:12)]
+        let captions=["", "X 1234 · Y 567 · HID Emu", "Example app — 左右 ↑↓ 🖱️", String(repeating:"Long application name ",count:12)]
         for quiet in [false,true] {
             view.quiet=quiet
             for frame in 0..<320 {

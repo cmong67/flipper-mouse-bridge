@@ -14,3 +14,6 @@ swiftc -swift-version 5 Sources/TargetFeedback.swift Tests/target_test.swift -o 
 
 swiftc -swift-version 5 Sources/TargetFeedback.swift Sources/PointerOverlay.swift Sources/TargetAnimation.swift Tests/overlay_test.swift -o "$stage/overlay"
 "$stage/overlay"
+
+swiftc -swift-version 5 Sources/CardputerStartup.swift Tests/cardputer_startup_test.swift -o "$stage/cardputer-startup"
+"$stage/cardputer-startup"

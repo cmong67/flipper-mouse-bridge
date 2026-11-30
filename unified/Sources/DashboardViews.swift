@@ -210,7 +210,7 @@ struct DashboardView:View {
                     Picker("Dashboard details",selection:$tab) {ForEach(["Activity","Apps","Display"],id:\.self){Text($0)}}
                         .pickerStyle(.segmented).labelsHidden().frame(width:222,alignment:.leading)
                     Spacer(minLength:0)
-                    Toggle("Overlay",isOn:$m.overlayEnabled).help("Show the click-through pointer overlay")
+                    Toggle("Overlay",isOn:$m.overlayEnabled).help("Show the target ring when the bridge is connected and ready")
                     Toggle("Device screen",isOn:$m.mirrorEnabled).help("Send observed pointer and app information to the device display")
                 }.toggleStyle(.switch).controlSize(.mini).font(.system(size:11))
                 HStack(spacing:8) {

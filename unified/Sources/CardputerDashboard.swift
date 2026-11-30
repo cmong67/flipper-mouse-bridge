@@ -14,14 +14,14 @@ final class SerialLink {
         closeLink()
         fd=Darwin.open(path,O_RDWR|O_NOCTTY|O_NONBLOCK)
         guard fd >= 0 else { throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno)) }
+        // Fail closed if another cooperating serial client owns the device.
+        guard ioctl(fd,TIOCEXCL)==0 else {let e=errno;Darwin.close(fd);fd = -1;throw NSError(domain:NSPOSIXErrorDomain,code:Int(e))}
         var t=termios()
         guard tcgetattr(fd,&t)==0 else { let e=errno;closeLink();throw NSError(domain:NSPOSIXErrorDomain,code:Int(e)) }
         cfmakeraw(&t);cfsetispeed(&t,speed_t(B115200));cfsetospeed(&t,speed_t(B115200))
         t.c_cflag |= tcflag_t(CLOCAL|CREAD)
         guard tcsetattr(fd,TCSANOW,&t)==0 else { let e=errno;closeLink();throw NSError(domain:NSPOSIXErrorDomain,code:Int(e)) }
         tcflush(fd,TCIFLUSH)
-        // Prevent a second client from competing for command replies.
-        _ = ioctl(fd,TIOCEXCL)
     }
     func closeLink() {
         if fd >= 0 { _ = ioctl(fd,TIOCNXCL);Darwin.close(fd) }
@@ -30,7 +30,8 @@ final class SerialLink {
     @discardableResult func write(_ line:String)->Bool {
         guard fd >= 0,let d=(line+"\n").data(using:.ascii),d.count<=97 else { return false }
         let count=d.withUnsafeBytes { Darwin.write(fd,$0.baseAddress,d.count) }
-        if count != d.count { onFailure?("USB write failed; connection closed");closeLink();return false }
+        // Caller owns synchronous write failure; callbacks are for asynchronous read failures.
+        if count != d.count { return false }
         return true
     }
     func poll() {
@@ -46,7 +47,9 @@ final class SerialLink {
                     } else if buffer.count<1024 {buffer.append(b)} else {buffer=[]}
                 }
             } else {
-                if count<0 && errno != EAGAIN && errno != EWOULDBLOCK { onFailure?("USB disconnected");closeLink() }
+                if count<0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
+                    closeLink();onFailure?("USB disconnected")
+                }
                 break
             }
         }
@@ -63,8 +66,8 @@ final class Dashboard:ObservableObject {
     @Published var flipperName=UserDefaults.standard.string(forKey:"UnifiedFlipperName") ?? ""
     @Published var deviceName="No device"
     @Published var connecting=false
-    @Published var connected=false
-    @Published var hid=false
+    @Published var connected=false {didSet{if connected != oldValue {syncOverlayVisibility()}}}
+    @Published var hid=false {didSet{if hid != oldValue {syncOverlayVisibility()}}}
     @Published var armed=false
     @Published var buttons=0
     @Published var remaining=0
@@ -82,7 +85,7 @@ final class Dashboard:ObservableObject {
     @Published var runningApps=[String]()
     @Published var logs=[LogEntry]()
     @Published var command=""
-    @Published var overlayEnabled=true {didSet{overlay.setEnabled(overlayEnabled)}}
+    @Published var overlayEnabled=true {didSet{syncOverlayVisibility()}}
     @Published var mirrorEnabled=true
     @Published var deviceVersion="Checking…"
     @Published var mirrorSupported=false
@@ -98,6 +101,12 @@ final class Dashboard:ObservableObject {
     @Published var trail=[CGPoint]()
     @Published var connectionMessage="Choose a device and connect"
     private let link=DeviceLink(),overlay=Overlay()
+    private var overlayVisible=false
+    private func syncOverlayVisibility() {
+        let visible=Overlay.visible(preferred:overlayEnabled,connected:connected,hidReady:hid)
+        guard visible != overlayVisible else{return}
+        overlayVisible=visible;overlay.setEnabled(visible)
+    }
     private var timer:Timer?
     private var pending:String?
     private var sentAt=0.0
@@ -117,12 +126,13 @@ final class Dashboard:ObservableObject {
     private var connectedAt:Double?
     private var armDeadline=0.0
     private var lastReply=0.0
+    private var cardputerStartup=CardputerStartup()
     private var now:Double {ProcessInfo.processInfo.systemUptime}
     init() {
         link.onLine={[weak self] in self?.received($0)}
         link.onFailure={[weak self] s in self?.failed(s)}
         link.onReady={[weak self] in self?.linkReady()}
-        refreshPorts();overlay.style=overlayStyle;overlay.setEnabled(true)
+        refreshPorts();overlay.style=overlayStyle;syncOverlayVisibility()
         let events:NSEvent.EventTypeMask=[.scrollWheel,.leftMouseDown,.leftMouseUp,.rightMouseDown,.rightMouseUp,.otherMouseDown,.otherMouseUp,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged]
         if let token=NSEvent.addGlobalMonitorForEvents(matching:events,handler:{[weak self] event in self?.observeInput(event)}) {inputMonitors.append(token)}
         if let token=NSEvent.addLocalMonitorForEvents(matching:events,handler:{[weak self] event in self?.observeInput(event);return event}) {inputMonitors.append(token)}
@@ -171,6 +181,10 @@ final class Dashboard:ObservableObject {
         refreshPorts()
         let useCardputer=deviceChoice=="Cardputer" || (deviceChoice=="Automatic" && !ports.isEmpty)
         deviceName=useCardputer ? "Cardputer ADV":"Flipper Zero"
+        if useCardputer && selectedPort.isEmpty {
+            connectionMessage="No Cardputer USB port detected · check cable and Mouse Bridge mode"
+            return
+        }
         deviceVersion="Checking…"
         connecting=true;connectionMessage="Connecting to \(deviceName)…"
         UserDefaults.standard.set(flipperName,forKey:"UnifiedFlipperName")
@@ -178,16 +192,23 @@ final class Dashboard:ObservableObject {
         catch {failed("Cannot connect: \(error.localizedDescription)")}
     }
     private func linkReady() {
-        connecting=false;connected=true;connectedAt=now;uptime="00:00:00";hid=false;armed=false;buttons=0
+        let usb = !link.isFlipper
+        connecting=usb;connected = !usb;connectedAt=usb ? nil : now
+        uptime="00:00:00";hid=false;armed=false;buttons=0
+        cardputerStartup.reset();if usb {cardputerStartup.sentPing()}
         connectionMessage="Checking \(deviceName)…";deviceVersion="Checking…";mirrorSupported=false;viewportSupported=false;viewportDirty=true;observationSupported=false;observationDirty=true;observedKind=0;wheelX=0;wheelY=0;lastHost=""
-        lastReply=now;log("CONNECTED  \(deviceName)");queue=["ping","stop","status","info"];pump()
+        lastReply=now;log(usb ? "USB port opened · checking Cardputer" : "CONNECTED  \(deviceName)")
+        queue=["ping","stop","status","info"];pump()
     }
     func disconnect() {
-        if connected {_=link.write("stop")}
+        if connected || cardputerStartup.active {_=link.write("stop")}
+        cardputerStartup.reset()
         link.closeLink();connecting=false;connected=false;connectedAt=nil;uptime="00:00:00";hid=false;armed=false;remaining=0;pending=nil;queue=[]
         connectionMessage="Disconnected";log("DISCONNECTED — STOP requested")
     }
     private func failed(_ message:String) {
+        guard connected || connecting else {return}
+        cardputerStartup.reset();buttons=0
         link.closeLink()
         connecting=false;connected=false;connectedAt=nil;uptime="00:00:00";hid=false;armed=false;remaining=0;pending=nil;queue=[]
         connectionMessage=message;log("ERROR  "+message)
@@ -195,7 +216,10 @@ final class Dashboard:ObservableObject {
     func stop() {
         if link.isFlipper {disconnect();return}
         queue=[];pending=nil;armed=false;remaining=0
-        guard connected else{return}
+        guard connected else {
+            if cardputerStartup.active {disconnect()}
+            return
+        }
         pending="stop";sentAt=now;log("→ stop")
         if !link.write("stop") {failed("Unable to send STOP")}
     }
@@ -213,7 +237,7 @@ final class Dashboard:ObservableObject {
         queue.append(text);if input==nil {command=""};pump()
     }
     private func pump() {
-        guard connected,pending==nil,!queue.isEmpty else {return}
+        guard connected || cardputerStartup.active,pending==nil,!queue.isEmpty else {return}
         let item=queue.removeFirst();pending=item;sentAt=now
         if !item.hasPrefix("host ") && !item.hasPrefix("observe ") && !item.hasPrefix("viewport ") && item != "status" {log("→ "+item)}
         if !link.write(item) {failed("USB write failed")}
@@ -221,16 +245,16 @@ final class Dashboard:ObservableObject {
     private func received(_ line:String) {
         guard line.hasPrefix("OK ") || line.hasPrefix("ERR ") else {log(line);return}
         lastReply=now
-        if line=="OK ARMED" {armed=true;armDeadline=now+60}
+        if line=="OK ARMED",connected,pending=="arm" {armed=true;armDeadline=now+60}
         if line=="OK STOP" || line=="OK QUIT" {armed=false;remaining=0;buttons=0}
         if line.hasPrefix("OK HID=") {
             for field in line.split(separator:" ") {
                 let pair=field.split(separator:"=");guard pair.count==2 else{continue}
                 if pair[0]=="HID" {hid=pair[1]=="1"}
-                if pair[0]=="ARMED" {armed=pair[1]=="1"}
-                if pair[0]=="BUTTONS" {buttons=Int(pair[1]) ?? 0}
+                if pair[0]=="ARMED", connected {armed=pair[1]=="1"}
+                if pair[0]=="BUTTONS", connected {buttons=Int(pair[1]) ?? 0}
             }
-            connectionMessage=hid ? "\(deviceName) linked · device responding" : "Device linked · HID not ready"
+            if connected {connectionMessage=hid ? "\(deviceName) linked · device responding" : "Device linked · HID not ready"}
         }
         if line.hasPrefix("OK BRIDGE=") {deviceVersion=String(line.dropFirst(10));mirrorSupported=true;observationSupported=(link.isFlipper || deviceVersion.compare("1.2.1",options:.numeric) != .orderedAscending);viewportSupported=(link.isFlipper || deviceVersion.compare("1.2.2",options:.numeric) != .orderedAscending)}
         if line.hasPrefix("ERR disarmed") {armed=false;remaining=0}
@@ -248,9 +272,23 @@ final class Dashboard:ObservableObject {
             }
         }
         guard expected else{return}
+        if cardputerStartup.active {
+            if verb != "info" && line.hasPrefix("ERR ") {
+                failed("Cardputer handshake failed (\(verb)) · reconnect required");return
+            }
+            if verb=="status" && !CardputerStartup.safeStatus(line) {
+                _=link.write("stop");failed("Cardputer did not confirm HID ready and disarmed · reconnect required");return
+            }
+        }
         if !["host","observe","viewport"].contains(verb) {roundTrip=Int((now-sentAt)*1000)}
         if verb=="info" && line.hasPrefix("ERR") {deviceVersion="1.0 · screen upgrade needed";mirrorSupported=false}
         if verb != "host" && verb != "observe" && verb != "viewport" && verb != "status" {completed+=1;log("← "+line+"  [\(roundTrip) ms]")}
+        if cardputerStartup.active && verb=="info" {
+            cardputerStartup.reset()
+            connecting=false;connected=true;connectedAt=now
+            connectionMessage="\(deviceName) linked · device responding"
+            log("CONNECTED  \(deviceName) · disarmed")
+        }
         pending=nil;pump()
     }
     private func ascii(_ text:String)->String {
@@ -321,8 +359,16 @@ final class Dashboard:ObservableObject {
         if now-lastPortScan>3 {lastPortScan=now;if !connected && !connecting {refreshPorts()}}
         if armed {remaining=max(0,Int(ceil(armDeadline-now)));if remaining==0 {armed=false}}
         link.poll()
-        if connected,let item=pending,now-sentAt>3 {
-            _=link.write("stop");failed("USB timeout: "+item+" — reconnect required");return
+        if connected || cardputerStartup.active,let item=pending,
+           now-sentAt > (cardputerStartup.active && item=="ping" ? cardputerStartup.pingTimeout : 3) {
+            if cardputerStartup.active && item=="ping" && cardputerStartup.mayRetryPing {
+                cardputerStartup.sentPing();sentAt=now
+                log("Cardputer startup PING retry \(cardputerStartup.attempts)/3")
+                if !link.write("ping") {failed("Cardputer USB disconnected during handshake")}
+                return
+            }
+            if connected {_=link.write("stop")}
+            failed("USB timeout: "+item+" — reconnect required");return
         }
         if connected,now-lastReply>4 {
             _=link.write("stop");failed("USB replies stale — reconnect required");return

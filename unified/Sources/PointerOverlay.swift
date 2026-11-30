@@ -53,6 +53,9 @@ final class MarkerView:NSView {
     }
 }
 final class Overlay {
+    static func visible(preferred:Bool,connected:Bool,hidReady:Bool)->Bool {
+        preferred && connected && hidReady
+    }
     var windows=[NSPanel]()
     var style="Classic" {didSet{for w in windows {if let v=w.contentView as? MarkerView {v.quiet=style=="Quiet RGB";v.needsDisplay=true}}}}
     var feedback=TargetFeedback()
@@ -64,7 +67,7 @@ final class Overlay {
     }
     func setEnabled(_ enabled:Bool) {
         windows.forEach{$0.orderOut(nil)};windows=[]
-        guard enabled else{return}
+        guard enabled else{feedback=TargetFeedback();heldButtons=0;return}
         for screen in NSScreen.screens {
             let w=NSPanel(contentRect:screen.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             w.isOpaque=false;w.backgroundColor = .clear;w.hasShadow=false;w.ignoresMouseEvents=true

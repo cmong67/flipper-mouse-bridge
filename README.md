@@ -14,6 +14,8 @@ Mac 2.3.1 replaces the pointer-caption text drawing path implicated in a reporte
 
 Development branch: [USB startup and target overlay notes](docs/HID-Emu-USB-and-Overlay-2026-11-30.md). Existing release packages are unchanged.
 
+Development branch: [Dashboard only mode and expanded device displays](docs/HID-Emu-Dashboard-Only-and-Displays-2026-12-01.md).
+
 ## Start
 
 Download the [Mac app ZIP](releases/hid-emu-2.3.1/HID_Emu_macOS_2.3.1_build9.zip), or build and install on a Mac with Xcode command-line tools: `zsh unified/build.sh --install`. Open **HID Emu** from your Applications folder. Allow Bluetooth when using Flipper, and macOS mouse-monitoring permissions if requested for observation.

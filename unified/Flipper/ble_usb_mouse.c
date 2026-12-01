@@ -2,11 +2,14 @@
 #include <furi_hal.h>
 #include <gui/gui.h>
 #include <input/input.h>
+#include <notification/notification_messages.h>
 #include <rpc/rpc_app.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "dashboard_protocol.h"
+#include "radar_layout.h"
+#include "activity_backlight.h"
 #include "spectrum_feedback.h"
 
 typedef struct {
@@ -15,6 +18,8 @@ typedef struct {
     FuriMessageQueue* commands;
     volatile bool stop;
     bool armed;
+    NotificationApp* notifications;
+    ActivityBacklight backlight;
     ViewPort* viewport;
     bool ui_armed;
     bool ui_usb;
@@ -45,61 +50,97 @@ static void draw(Canvas* canvas, void* context) {
     uint32_t now=furi_get_tick();
     bool live=ui.ui_position_valid && now-ui.ui_position_tick<2000;
     char line[48];
+    // 128 x 64: wordmark and safety above, telemetry in the middle, keys below.
+    canvas_set_color(canvas,ColorBlack);
+    canvas_draw_box(canvas,0,0,128,12);
+    canvas_set_color(canvas,ColorWhite);
+    canvas_set_font(canvas,FontPrimary);
+    canvas_draw_str(canvas,3,10,"HID EMU");
     canvas_set_font(canvas,FontSecondary);
-    canvas_draw_str(canvas,2,8,"HID EMU");
-    canvas_draw_str(canvas,99,8,ui.ui_armed ? "ARM":"SAFE");
-    canvas_draw_line(canvas,1,11,126,11);
-    snprintf(line,sizeof(line),"X %d",ui.ui_x);canvas_draw_str(canvas,3,22,ui.ui_position_valid?line:"X --");
-    snprintf(line,sizeof(line),"Y %d",ui.ui_y);canvas_draw_str(canvas,3,32,ui.ui_position_valid?line:"Y --");
-    int w=26,h=18;
-    if(ui.width>0 && ui.height>0) {
-        if(ui.width*18>ui.height*26) h=MAX(1,26*ui.height/ui.width);
-        else w=MAX(1,18*ui.width/ui.height);
+    canvas_draw_str(canvas,64,9,live?"LIVE":"IDLE");
+    canvas_draw_rbox(canvas,91,1,35,10,2);
+    canvas_set_color(canvas,ColorBlack);
+    const char* safe=ui.ui_armed?"ARMED":"SAFE";
+    canvas_draw_str(canvas,108-canvas_string_width(canvas,safe)/2,9,safe);
+
+    for(int axis=0;axis<2;axis++) {
+        int y=axis?37:24;
+        canvas_set_font(canvas,FontSecondary);
+        canvas_draw_str(canvas,3,y,axis?"Y":"X");
+        snprintf(line,sizeof(line),"%d",axis?ui.ui_y:ui.ui_x);
+        canvas_set_font(canvas,FontPrimary);
+        if(canvas_string_width(canvas,line)>34) canvas_set_font(canvas,FontSecondary);
+        if(!ui.ui_position_valid) snprintf(line,sizeof(line),"--");
+        while(line[0] && canvas_string_width(canvas,line)>34) line[strlen(line)-1]=0;
+        canvas_draw_str(canvas,12,y,line);
     }
-    int left=111-w/2,top=23-h/2;
-    canvas_draw_frame(canvas,left,top,w,h);
-    canvas_draw_dot(canvas,111,23);
-    if(live && ui.trail_count) {
+    RadarSize size=radar_size(ui.width,ui.height);
+    int w=size.width,h=size.height,cx=86,cy=29;
+    int left=cx-w/2,top=cy-h/2;
+    if(w>=8 && h>=8) canvas_draw_rframe(canvas,left,top,w,h,2);
+    else canvas_draw_frame(canvas,left,top,w,h);
+    if(w>=16 && h>=14) {
+        canvas_draw_line(canvas,cx,top+1,cx,top+3);
+        canvas_draw_line(canvas,cx,top+h-4,cx,top+h-2);
+        canvas_draw_line(canvas,left+1,cy,left+3,cy);
+        canvas_draw_line(canvas,left+w-4,cy,left+w-2,cy);
+    }
+    canvas_draw_dot(canvas,cx,cy);
+    if(live && MIN(w,h)>=5 && ui.trail_count) {
         float scale=1,half_w=MAX(1,w/2-2),half_h=MAX(1,h/2-2);
         for(int i=0;i<ui.trail_count;i++) scale=MAX(scale,MAX(abs(ui.trail_x[i]-ui.ui_x)/half_w,abs(ui.trail_y[i]-ui.ui_y)/half_h));
-        scale*=1.15f;int px=111,py=23;
+        scale*=1.15f;int px=cx,py=cy;
         for(int i=0;i<ui.trail_count;i++) {
-            int x=111+(ui.trail_x[i]-ui.ui_x)/scale,y=23+(ui.trail_y[i]-ui.ui_y)/scale;
+            int x=cx+(ui.trail_x[i]-ui.ui_x)/scale,y=cy+(ui.trail_y[i]-ui.ui_y)/scale;
             if(i) canvas_draw_line(canvas,px,py,x,y);
             canvas_draw_dot(canvas,x,y);px=x;py=y;
         }
     }
-    if(live && now-ui.action_tick<750 && (ui.mx || ui.my)) {
+    if(live && MIN(w,h)>=8 && now-ui.action_tick<750 && (ui.mx || ui.my)) {
         float scale=MAX(abs(ui.mx)/(float)MAX(1,w/2-2),abs(ui.my)/(float)MAX(1,h/2-2));
         int ax=ui.mx/scale,ay=ui.my/scale;
-        canvas_draw_line(canvas,111,23,111+ax,23+ay);
-        canvas_draw_line(canvas,111+ax,23+ay,111+ax-ax/2-ay/3,23+ay-ay/2+ax/3);
-        canvas_draw_line(canvas,111+ax,23+ay,111+ax-ax/2+ay/3,23+ay-ay/2-ax/3);
+        canvas_draw_line(canvas,cx,cy,cx+ax,cy+ay);
+        canvas_draw_line(canvas,cx+ax,cy+ay,cx+ax-ax/2-ay/3,cy+ay-ay/2+ax/3);
+        canvas_draw_line(canvas,cx+ax,cy+ay,cx+ax-ax/2+ay/3,cy+ay-ay/2-ax/3);
     }
     if(live && MIN(w,h)>=8) {
         uint8_t strength=spectrum_strength(&ui.feedback,now);
         int direction=strength>96?ui.feedback.direction:(now-ui.feedback.motion_at<300?ui.feedback.motion_direction:SpectrumNone);
-        int radius=MAX(2,MIN(4,MIN(w,h)/2-2));
-        canvas_draw_circle(canvas,111,23,radius);
+        int radius=MAX(2,MIN(6,MIN(w,h)/2-2));
+        canvas_draw_circle(canvas,cx,cy,radius);
         // The same spatial anchors remain readable on a monochrome display.
-        if(direction==SpectrumUp) canvas_draw_line(canvas,108,23-radius-1,114,23-radius-1);
-        if(direction==SpectrumRight) canvas_draw_line(canvas,111+radius+1,20,111+radius+1,26);
-        if(direction==SpectrumDown) canvas_draw_line(canvas,108,23+radius+1,114,23+radius+1);
-        if(direction==SpectrumLeft) canvas_draw_line(canvas,111-radius-1,20,111-radius-1,26);
-        if(strength>96 && ui.feedback.scroll) canvas_draw_line(canvas,111,21,111,25);
+        if(direction==SpectrumUp) canvas_draw_line(canvas,cx-3,cy-radius-1,cx+3,cy-radius-1);
+        if(direction==SpectrumRight) canvas_draw_line(canvas,cx+radius+1,cy-3,cx+radius+1,cy+3);
+        if(direction==SpectrumDown) canvas_draw_line(canvas,cx-3,cy+radius+1,cx+3,cy+radius+1);
+        if(direction==SpectrumLeft) canvas_draw_line(canvas,cx-radius-1,cy-3,cx-radius-1,cy+3);
+        if(strength>96 && ui.feedback.scroll) canvas_draw_line(canvas,cx,cy-2,cx,cy+2);
     }
-    snprintf(line,sizeof(line),"APP %.21s",ui.app[0]?ui.app:"Waiting for Mac");canvas_draw_str(canvas,3,42,line);
-    const char* action=now-ui.action_tick<1500 && ui.action[0]?ui.action:ui.ui_command;
-    snprintf(line,sizeof(line),"%.23s",action[0]?action:"Waiting for host");canvas_draw_str(canvas,3,51,line);
-    canvas_draw_line(canvas,1,53,126,53);
+    canvas_set_font(canvas,FontSecondary);
+    // Crop by glyph width, not byte count; the strip must fit long app names.
+    canvas_draw_str(canvas,3,52,"APP");
+    snprintf(line,sizeof(line),"%.22s",ui.app[0]?ui.app:"Waiting for Mac");
+    while(line[0] && canvas_string_width(canvas,line)>103) line[strlen(line)-1]=0;
+    canvas_draw_str(canvas,23,52,line);
+    canvas_draw_line(canvas,0,54,127,54);
     uint32_t sec=live?(now-ui.session_tick)/1000:0;
-    snprintf(line,sizeof(line),"%s %s %02lu:%02lu",live?"BLE":"OLD",ui.ui_usb?"USB":"---",(unsigned long)(sec/60),(unsigned long)(sec%60));
-    canvas_draw_str(canvas,2,63,line);
+    snprintf(line,sizeof(line),"%s  %02lu:%02lu",ui.ui_usb?"USB":"NO USB",
+             (unsigned long)(sec/60),(unsigned long)(sec%60));
+    canvas_draw_str(canvas,3,63,line);
     for(int i=0;i<3;i++) {
-        int x=86+i*14;bool lit=live && ((ui.physical&(1<<i)) || (i==2 && now-ui.wheel_tick<300));
-        if(lit) {canvas_draw_box(canvas,x,55,12,9);canvas_set_color(canvas,ColorWhite);}
-        char label[2]={(i==2 && live && now-ui.wheel_tick<300)?(ui.wheel_direction==1?'^':(ui.wheel_direction==-1?'v':(ui.wheel_direction==2?'<':'>'))):"LRM"[i],0};canvas_draw_str(canvas,x+3,63,label);canvas_set_color(canvas,ColorBlack);
+        int x=79+i*16;
+        bool wheel=i==2 && live && now-ui.wheel_tick<300;
+        bool lit=live && ((ui.physical&(1<<i)) || wheel);
+        if(lit) {
+            canvas_draw_rbox(canvas,x,55,14,9,2);
+            canvas_set_color(canvas,ColorWhite);
+        } else {
+            canvas_draw_rframe(canvas,x,55,14,9,2);
+        }
+        char label[2]={wheel?(ui.wheel_direction==1?'^':(ui.wheel_direction==-1?'v':(ui.wheel_direction==2?'<':'>'))):"LRM"[i],0};
+        canvas_draw_str(canvas,x+7-canvas_string_width(canvas,label)/2,63,label);
+        canvas_set_color(canvas,ColorBlack);
     }
+
 }
 
 static void dashboard(Bridge* b, const char* command, bool busy, uint32_t elapsed) {
@@ -156,9 +197,14 @@ static bool wait_safe(Bridge* b, uint32_t ms) {
     }
     return !b->stop;
 }
+static void wake_activity(Bridge* b,bool activity) {
+    if(activity_wake_due(&b->backlight,activity,furi_get_tick(),furi_ms_to_ticks(500)))
+        notification_message(b->notifications,&sequence_display_backlight_on);
+}
 // Absolute logical screen points from the host; never emits a USB report.
 static void position(Bridge* b,int x,int y) {
     furi_mutex_acquire(b->mutex,FuriWaitForever);
+    bool moved=b->ui_position_valid && (b->ui_x!=x || b->ui_y!=y);
     if(!b->ui_position_valid || furi_get_tick()-b->ui_position_tick>=2000) b->session_tick=furi_get_tick();
     if(!b->trail_count || b->trail_x[b->trail_count-1]!=x || b->trail_y[b->trail_count-1]!=y) {
         if(b->trail_count==10) {memmove(b->trail_x,b->trail_x+1,9*sizeof(int));memmove(b->trail_y,b->trail_y+1,9*sizeof(int));b->trail_count=9;}
@@ -168,10 +214,11 @@ static void position(Bridge* b,int x,int y) {
     b->ui_usb=furi_hal_hid_is_connected();b->ui_armed=b->armed;
     furi_mutex_release(b->mutex);
     view_port_update(b->viewport);
+    wake_activity(b,moved);
 }
 static void execute(Bridge* b, const char* cmd) {
     int v[8];const char* name=NULL;
-    if(!strcmp(cmd,"INFO")) {reply(b,"OK BRIDGE=1.2.0");return;}
+    if(!strcmp(cmd,"INFO")) {reply(b,"OK BRIDGE=1.3.2");return;}
     if(!strcmp(cmd,"STATUS")) {
         char line[64];snprintf(line,sizeof(line),"OK HID=%d ARMED=%d BUTTONS=0",furi_hal_hid_is_connected(),b->armed);reply(b,line);return;
     }
@@ -212,7 +259,9 @@ static void execute(Bridge* b, const char* cmd) {
          }break;
          case 6:snprintf(b->action,sizeof(b->action),"DOUBLE CLICK %s",button);break;
         }
-        furi_mutex_release(b->mutex);view_port_update(b->viewport);reply(b,"OBSERVE");return;
+        furi_mutex_release(b->mutex);
+        wake_activity(b,activity_observed(&b->backlight,sequence,v[0],v[1],v[5],v[6]));
+        view_port_update(b->viewport);reply(b,"OBSERVE");return;
     }
     int x=0, y=0, duration=0, button=0, count=0;
     if(!strncmp(cmd,"POS ",4)) {
@@ -285,6 +334,7 @@ int32_t ble_usb_mouse_app(void* args) {
     view_port_draw_callback_set(b->viewport,draw,b);
     view_port_input_callback_set(b->viewport,input,b);
     Gui* gui=furi_record_open(RECORD_GUI);
+    b->notifications=furi_record_open(RECORD_NOTIFICATION);
     gui_add_view_port(gui,b->viewport,GuiLayerFullscreen);
     FuriHalUsbInterface* previous_usb=furi_hal_usb_get_config();
     rpc_system_app_set_callback(b->rpc,rpc_event,b);
@@ -314,6 +364,7 @@ int32_t ble_usb_mouse_app(void* args) {
     furi_hal_usb_set_config(previous_usb,NULL);
     gui_remove_view_port(gui,b->viewport);
     view_port_free(b->viewport);
+    furi_record_close(RECORD_NOTIFICATION);
     furi_record_close(RECORD_GUI);
     furi_message_queue_free(b->commands);
     furi_mutex_free(b->mutex);

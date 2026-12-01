@@ -17,3 +17,8 @@ swiftc -swift-version 5 Sources/TargetFeedback.swift Sources/PointerOverlay.swif
 
 swiftc -swift-version 5 Sources/CardputerStartup.swift Tests/cardputer_startup_test.swift -o "$stage/cardputer-startup"
 "$stage/cardputer-startup"
+
+swiftc -swift-version 5 Sources/CardputerStartup.swift Sources/CardputerControlMode.swift Tests/cardputer_control_test.swift -o "$stage/cardputer-control"
+"$stage/cardputer-control"
+cc -std=c11 -Wall -Wextra -Werror Tests/radar_layout_test.c -o "$stage/flipper-radar"
+"$stage/flipper-radar"

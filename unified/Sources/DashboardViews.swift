@@ -81,7 +81,7 @@ struct DashboardView:View {
             VStack(alignment:.trailing,spacing:4) {
                 HStack(spacing:5) {
                     Circle().fill(m.connected ? Palette.healthy:(m.connecting ? Palette.scrollDown:Color.secondary)).frame(width:6,height:6)
-                    Text(m.connected ? "Connected":(m.connecting ? "Connecting":"Offline")).font(.system(size:12,weight:.medium))
+                    Text(m.dashboardOnly ? "Dashboard only":(m.connected ? "Connected":(m.connecting ? "Connecting":"Offline"))).font(.system(size:12,weight:.medium))
                 }
                 Text("Session \(m.uptime)").font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -106,8 +106,15 @@ struct DashboardView:View {
                 Button {settings.toggle()} label:{Image(systemName:"slider.horizontal.3").frame(width:18)}
                     .help("Connection settings").accessibilityLabel("Connection settings")
                     .popover(isPresented:$settings,arrowEdge:.bottom){connectionSettings}
-                Button(busy ? "Disconnect":"Connect") {if busy {m.disconnect()}else{m.connect()}}
-                    .frame(width:86).controlSize(.regular)
+                Button(m.dashboardOnly ? "Connect controls":(busy ? "Disconnect":"Connect")) {
+                    if m.dashboardOnly {m.reconnectControl()}
+                    else if busy {m.disconnectControl()}
+                    else {m.connect()}
+                }.disabled(m.dashboardOnly && m.controlMode != .dashboard).controlSize(.regular)
+                if m.dashboardOnly {
+                    Button(m.isFlipper ? "Disconnect Bluetooth":"Disconnect USB"){m.disconnect()}.controlSize(.regular)
+                        .help("Close the device link and stop the dashboard feed")
+                }
             }
         }
     }
@@ -168,14 +175,14 @@ struct DashboardView:View {
                     }}.help("Observed left, right and middle buttons; middle pulses while scrolling")
                 }
                 HStack(spacing:10) {
-                    Label(m.hid ? "HID ready":"HID waiting",systemImage:m.hid ? "checkmark.circle":"circle.dashed")
+                    Label(m.dashboardOnly ? "Controls off":(m.hid ? "HID ready":"HID waiting"),systemImage:m.dashboardOnly ? "lock":(m.hid ? "checkmark.circle":"circle.dashed"))
                     Spacer(minLength:0)
                     Text("\(m.roundTrip) ms").monospacedDigit()
                     Text("Held \(m.buttons)")
                 }.font(.system(size:11)).foregroundStyle(.secondary)
                 Spacer(minLength:0)
                 HStack(spacing:8) {
-                    Button("Arm 60s"){m.submit("arm")}.disabled(!m.connected || !m.hid || m.armed).help("Enable mouse commands for 60 seconds")
+                    Button("Arm 60s"){m.submit("arm")}.disabled(!m.controlAvailable || !m.hid || m.armed).help("Enable mouse commands for 60 seconds")
                     Spacer(minLength:0)
                     Button {m.stop()} label:{Label("STOP",systemImage:"stop.fill").font(.system(size:12,weight:.semibold)).frame(width:78)}
                         .buttonStyle(.plain).foregroundStyle(.white).padding(.vertical,6).padding(.horizontal,10)
@@ -217,7 +224,7 @@ struct DashboardView:View {
                     TextField("Command · status, move 20 0, scroll -2",text:$m.command)
                         .textFieldStyle(.roundedBorder).font(.system(size:12,design:.monospaced)).onSubmit{m.submit()}
                         .accessibilityLabel("Mouse command")
-                    Button("Send"){m.submit()}.disabled(!m.connected).frame(width:54)
+                    Button("Send"){m.submit()}.disabled(!m.controlAvailable).frame(width:54)
                 }.controlSize(.regular)
                 Group {
                     if tab == "Activity" {activity}

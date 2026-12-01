@@ -7,6 +7,7 @@
 #include <Preferences.h>
 #include "bridge.h"
 #include "host.h"
+#include "radar_layout.h"
 #include "spectrum_feedback.h"
 static const uint8_t descriptor[]={
  0x05,0x01,0x09,0x02,0xa1,0x01,0x09,0x01,0xa1,0x00,
@@ -75,33 +76,32 @@ void draw() {
  lcd.fillCircle(9,24,2,usbReady?healthy:amber);lcd.setTextColor(muted,bg);lcd.setCursor(17,20);lcd.print(usbReady?"USB READY":"USB WAIT");
  lcd.setTextColor(bridge.armed()?amber:healthy,bg);lcd.setCursor(135,20);
  if(bridge.armed()) lcd.printf("ARMED %2lus",(unsigned long)bridge.remainingSeconds());else lcd.print("INPUT SAFE");
- lcd.fillRoundRect(5,33,230,40,4,panel);lcd.fillRect(5,37,2,32,accent);
- lcd.setTextColor(accent,panel);lcd.setCursor(13,37);lcd.print("X");lcd.setCursor(13,57);lcd.print("Y");
- lcd.setTextColor(live?text:muted,panel);lcd.setTextSize(2);lcd.setCursor(31,35);
+ lcd.fillRoundRect(5,33,230,54,4,panel);lcd.fillRect(5,37,2,46,accent);
+ lcd.setTextColor(accent,panel);lcd.setCursor(10,42);lcd.print("X");lcd.setCursor(10,62);lcd.print("Y");
+ lcd.setTextColor(live?text:muted,panel);lcd.setTextSize(2);lcd.setCursor(24,40);
  if(gotHost) lcd.printf("%d",hostX);else lcd.print("--");
- lcd.setCursor(31,55);if(gotHost) lcd.printf("%d",hostY);else lcd.print("--");
+ lcd.setCursor(24,60);if(gotHost) lcd.printf("%d",hostY);else lcd.print("--");
  // Small mouse diagram: physical L/R/M states; separate from bridge-held buttons.
  bool physicalLive=live && gotObserved;
  int physical=physicalLive?observed.buttons:0;
- lcd.drawRoundRect(202,38,21,29,6,muted);
- if(physical&1) lcd.fillRoundRect(204,40,8,11,2,leftColor);
- if(physical&2) lcd.fillRoundRect(213,40,8,11,2,right);
- lcd.drawFastVLine(212,39,12,muted);lcd.drawFastHLine(203,52,19,muted);
- lcd.fillRoundRect(210,43,5,7,2,wheelActive?(wheelDirection==1?up:(wheelDirection==-1?down:(wheelDirection==2?leftColor:right))):((physical&4)?accent:muted));
- int plotW=32,plotH=32;
- if(viewportWidth>=viewportHeight) plotH=max(1,32*viewportHeight/viewportWidth);
- else plotW=max(1,32*viewportWidth/viewportHeight);
- int left=174-plotW/2,top=53-plotH/2;
- lcd.drawRect(left,top,plotW,plotH,0x3aef);
- lcd.drawFastHLine(left,53,plotW,0x2147);lcd.drawFastVLine(174,top,plotH,0x2147);
+ lcd.drawRoundRect(202,45,21,29,6,muted);
+ if(physical&1) lcd.fillRoundRect(204,47,8,11,2,leftColor);
+ if(physical&2) lcd.fillRoundRect(213,47,8,11,2,right);
+ lcd.drawFastVLine(212,46,12,muted);lcd.drawFastHLine(203,59,19,muted);
+ lcd.fillRoundRect(210,50,5,7,2,wheelActive?(wheelDirection==1?up:(wheelDirection==-1?down:(wheelDirection==2?leftColor:right))):((physical&4)?accent:muted));
+ const RadarRect plot=fitRadar(viewportWidth,viewportHeight);
+ const int cx=RadarLayout::centerX,cy=RadarLayout::centerY;
+ const int plotW=plot.width,plotH=plot.height;
+ lcd.drawRect(plot.left,plot.top,plotW,plotH,0x3aef);
+ lcd.drawFastHLine(plot.left,cy,plotW,0x2147);lcd.drawFastVLine(cx,plot.top,plotH,0x2147);
  float halfW=max(1,plotW/2-3),halfH=max(1,plotH/2-3);
  if(live && trailCount) {
   float scale=1.0f;
   for(int i=0;i<trailCount;++i) scale=max(scale,max(abs(trailX[i]-hostX)/halfW,abs(trailY[i]-hostY)/halfH));
   scale*=1.15f;
-  int previousX=174,previousY=53;
+  int previousX=cx,previousY=cy;
   for(int i=0;i<trailCount;++i) {
-   int tx=174+int((trailX[i]-hostX)/scale),ty=53+int((trailY[i]-hostY)/scale);
+   int tx=cx+int((trailX[i]-hostX)/scale),ty=cy+int((trailY[i]-hostY)/scale);
    if(i) lcd.drawLine(previousX,previousY,tx,ty,muted);
    lcd.fillCircle(tx,ty,i==trailCount-1?2:1,i==trailCount-1?accent:muted);
    previousX=tx;previousY=ty;
@@ -110,14 +110,14 @@ void draw() {
  if(arrowLive) {
   float scale=max(abs(observed.dx)/halfW,abs(observed.dy)/halfH);
   int ax=int(observed.dx/scale),ay=int(observed.dy/scale);
-  int tipX=174+ax,tipY=53+ay;
+  int tipX=cx+ax,tipY=cy+ay;
   uint16_t directionColor=spectrum_565(spectrum_rgb(spectrum_direction(observed.dx,observed.dy)));
-  lcd.drawLine(174-ax/2,53-ay/2,tipX,tipY,directionColor);
+  lcd.drawLine(cx-ax/2,cy-ay/2,tipX,tipY,directionColor);
   int backX=tipX-ax/2,backY=tipY-ay/2;
   lcd.fillTriangle(tipX,tipY,backX-ay/3,backY+ax/3,backX+ay/3,backY-ax/3,directionColor);
- } else lcd.fillCircle(174,53,2,muted);
+ } else lcd.fillCircle(cx,cy,2,muted);
  if(live && min(plotW,plotH)>=8) {
-  int radius=max(2,min(6,min(plotW,plotH)/2-2));
+  int radius=max(2,min(9,min(plotW,plotH)/2-2));
   uint8_t strength=spectrum_strength(&targetFeedback,millis());
   int direction=strength?targetFeedback.direction:(uint32_t(millis()-targetFeedback.motion_at)<300?targetFeedback.motion_direction:SpectrumNone);
   uint32_t activeColor=spectrum_rgb(direction);
@@ -127,19 +127,19 @@ void draw() {
    uint16_t color=spectrum_565(rgb);
    for(int segment=0;segment<3;++segment) {
     float a=(q*90+8+segment*24)*0.017453293f,b=(q*90+8+(segment+1)*24)*0.017453293f;
-    lcd.drawLine(174+int(cosf(a)*radius),53-int(sinf(a)*radius),174+int(cosf(b)*radius),53-int(sinf(b)*radius),color);
+    lcd.drawLine(cx+int(cosf(a)*radius),cy-int(sinf(a)*radius),cx+int(cosf(b)*radius),cy-int(sinf(b)*radius),color);
    }
   }
-  if(strength && targetFeedback.scroll) lcd.fillRect(173,51,3,5,spectrum_565(spectrum_brightness(activeColor,280*strength/255)));
+  if(strength && targetFeedback.scroll) lcd.fillRect(cx-1,cy-2,3,5,spectrum_565(spectrum_brightness(activeColor,280*strength/255)));
  }
 
- lcd.setTextSize(1);lcd.setTextColor(accent,bg);lcd.setCursor(7,79);lcd.print("APP");
- lcd.setTextColor(text,bg);lcd.setCursor(33,79);lcd.printf("%.32s",hostApp);
- lcd.setTextColor(muted,bg);lcd.setCursor(7,92);lcd.print("LAST");lcd.setCursor(39,92);lcd.printf("%.31s",lastAction);
- lcd.drawFastHLine(7,104,226,0x2147);
- lcd.setTextColor(live?healthy:amber,bg);lcd.setCursor(7,109);lcd.print(live?"LIVE":"LOST");
- lcd.setTextColor(text,bg);lcd.setCursor(42,109);lcd.print(uptime);
- lcd.setTextColor(muted,bg);lcd.setCursor(150,109);lcd.printf("D%d B%u #%lu",hostDisplay,bridge.buttons(),(unsigned long)commands);
+ lcd.setTextSize(1);lcd.setTextColor(accent,bg);lcd.setCursor(7,90);lcd.print("APP");
+ lcd.setTextColor(text,bg);lcd.setCursor(33,90);lcd.printf("%.32s",hostApp);
+ lcd.setTextColor(muted,bg);lcd.setCursor(7,100);lcd.print("LAST");lcd.setCursor(39,100);lcd.printf("%.31s",lastAction);
+ lcd.drawFastHLine(7,110,226,0x2147);
+ lcd.setTextColor(live?healthy:amber,bg);lcd.setCursor(7,114);lcd.print(live?"LIVE":"LOST");
+ lcd.setTextColor(text,bg);lcd.setCursor(42,114);lcd.print(uptime);
+ lcd.setTextColor(muted,bg);lcd.setCursor(150,114);lcd.printf("D%d B%u #%lu",hostDisplay,bridge.buttons(),(unsigned long)commands);
  lcd.setTextColor(muted,bg);lcd.setCursor(7,125);lcd.print("S/G0 STOP              ESC HOME");
  frame.pushSprite(0,0);snprintf(paintedState,sizeof(paintedState),"%s",state);
 }

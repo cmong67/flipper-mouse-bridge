@@ -7,6 +7,7 @@ b=src.index('int32_t ble_usb_mouse_app(')
 harness=r'''
 #include "dashboard_protocol.h"
 #include "spectrum_feedback.h"
+#include "activity_backlight.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,6 +27,8 @@ typedef struct {
     void* commands;
     volatile bool stop;
     bool armed;
+    void* notifications;
+    ActivityBacklight backlight;
     void* viewport;
     bool ui_armed;
     bool ui_usb;
@@ -54,6 +57,10 @@ static void reply(Bridge* b,const char* msg) { (void)b; snprintf(response,sizeof
 static void view_port_update(void* v) { (void)v; }
 static void furi_mutex_acquire(void* m,int t) { (void)m;(void)t; }
 static void furi_mutex_release(void* m) { (void)m; }
+static int backlight_wakes;
+static const int sequence_display_backlight_on=1;
+static void notification_message(void* notify,const int* seq) {(void)notify;assert(seq==&sequence_display_backlight_on);backlight_wakes++;}
+static uint32_t furi_ms_to_ticks(uint32_t ms) {return ms;}
 static uint32_t furi_get_tick(void) { return elapsed; }
 static bool furi_hal_hid_is_connected(void) { return connected; }
 static bool furi_hal_hid_mouse_press(int button) { pressed|=button; return true; }
@@ -94,6 +101,16 @@ int main(void) {
  reset();release_failures=2;assert(prepare_usb(&bridge) && releases==3 && elapsed==500);
  reset();connected=false;assert(!prepare_usb(&bridge) && elapsed==3250 && releases==0);
  reset();bridge.stop=true;assert(!prepare_usb(&bridge) && releases==0);
+ reset();backlight_wakes=0;
+ execute(&bridge,"host 1 2 1 Finder");assert(backlight_wakes==0);
+ elapsed=10000;execute(&bridge,"host 1 2 1 Notes");assert(backlight_wakes==0);
+ execute(&bridge,"host 2 2 1 Notes");assert(backlight_wakes==1);
+ elapsed=10100;execute(&bridge,"host 3 2 1 Notes");assert(backlight_wakes==1);
+ elapsed=10600;execute(&bridge,"observe event 7 2 1 0 0 0 0 0");assert(backlight_wakes==2);
+ elapsed=20000;execute(&bridge,"observe event 7 2 1 0 0 0 0 0");assert(backlight_wakes==2);
+ execute(&bridge,"observe event 8 5 1 0 0 0 0 10");assert(backlight_wakes==3);
+ elapsed=21000;execute(&bridge,"observe event 8 5 1 0 0 0 0 0");assert(backlight_wakes==3);
+ execute(&bridge,"STATUS");execute(&bridge,"PING");assert(backlight_wakes==3 && movements==0 && !bridge.armed);
  reset();execute(&bridge,"viewport 1800 1169");assert(bridge.width==1800 && bridge.height==1169);
  execute(&bridge,"viewport 0 1169");assert(bridge.width==1800 && strstr(response,"ERROR"));
  execute(&bridge,"host -50 200 1 TextEdit");assert(!strcmp(bridge.app,"TextEdit") && bridge.ui_x==-50 && bridge.trail_count==1);

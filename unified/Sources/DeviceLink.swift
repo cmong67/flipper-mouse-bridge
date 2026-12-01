@@ -44,8 +44,13 @@ final class DeviceLink {
             switch result {
             case let .failure(error):self.onLine?("ERR "+error.description)
             case let .success(reply):
-                if verb=="info" {self.onLine?(reply)}
+                if verb=="stop" {self.onLine?(reply=="SAFE" ? "OK STOP" : "ERR Flipper did not confirm SAFE")}
+                else if verb=="info" {self.onLine?(reply)}
                 else if verb=="status" {self.onLine?(reply)}
+                else if ["host","observe","viewport"].contains(verb) {
+                    let expected=verb.uppercased()
+                    self.onLine?((reply==expected || reply=="OK "+expected) ? "OK "+expected : "ERR unexpected Flipper dashboard reply")
+                }
                 else {self.onLine?("OK "+(verb=="ping" ? "PONG":verb=="arm" ? "ARMED":verb.uppercased()))}
             }
         }

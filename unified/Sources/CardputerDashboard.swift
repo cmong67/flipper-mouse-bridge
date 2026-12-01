@@ -65,6 +65,9 @@ final class Dashboard:ObservableObject {
     @Published var deviceChoice="Automatic"
     @Published var flipperName=UserDefaults.standard.string(forKey:"UnifiedFlipperName") ?? ""
     @Published var deviceName="No device"
+    @Published var controlMode=CardputerControlMode.control {didSet{syncOverlayVisibility()}}
+    var dashboardOnly:Bool {controlMode != .control}
+    var controlAvailable:Bool {connected && !dashboardOnly}
     @Published var connecting=false
     @Published var connected=false {didSet{if connected != oldValue {syncOverlayVisibility()}}}
     @Published var hid=false {didSet{if hid != oldValue {syncOverlayVisibility()}}}
@@ -103,11 +106,12 @@ final class Dashboard:ObservableObject {
     private let link=DeviceLink(),overlay=Overlay()
     private var overlayVisible=false
     private func syncOverlayVisibility() {
-        let visible=Overlay.visible(preferred:overlayEnabled,connected:connected,hidReady:hid)
+        let visible=Overlay.visible(preferred:overlayEnabled,connected:controlAvailable,hidReady:hid)
         guard visible != overlayVisible else{return}
         overlayVisible=visible;overlay.setEnabled(visible)
     }
     private var timer:Timer?
+    private var dashboardAcknowledged=Set<String>()
     private var pending:String?
     private var sentAt=0.0
     private var queue=[String]()
@@ -200,26 +204,41 @@ final class Dashboard:ObservableObject {
         lastReply=now;log(usb ? "USB port opened · checking Cardputer" : "CONNECTED  \(deviceName)")
         queue=["ping","stop","status","info"];pump()
     }
+    func disconnectControl() {
+        guard connected,mirrorSupported,mirrorEnabled else {disconnect();return}
+        dashboardAcknowledged.removeAll()
+        controlMode = .waitingForStop
+        stop()
+        if connected {connectionMessage="Disarming controls · keeping dashboard connected"}
+    }
+    func reconnectControl() {
+        guard connected,controlMode == .dashboard else {return}
+        controlMode = .control
+        armed=false;remaining=0;buttons=0
+        connectionMessage="Controls connected · disarmed"
+        log("CONTROLS CONNECTED · disarmed")
+    }
     func disconnect() {
         if connected || cardputerStartup.active {_=link.write("stop")}
         cardputerStartup.reset()
         link.closeLink();connecting=false;connected=false;connectedAt=nil;uptime="00:00:00";hid=false;armed=false;remaining=0;pending=nil;queue=[]
-        connectionMessage="Disconnected";log("DISCONNECTED — STOP requested")
+        buttons=0;controlMode = .control;connectionMessage="Disconnected";log("DISCONNECTED — STOP requested")
     }
     private func failed(_ message:String) {
         guard connected || connecting else {return}
         cardputerStartup.reset();buttons=0
         link.closeLink()
         connecting=false;connected=false;connectedAt=nil;uptime="00:00:00";hid=false;armed=false;remaining=0;pending=nil;queue=[]
-        connectionMessage=message;log("ERROR  "+message)
+        controlMode = .control;connectionMessage=message;log("ERROR  "+message)
     }
     func stop() {
-        if link.isFlipper {disconnect();return}
+        if link.isFlipper && !dashboardOnly {disconnect();return}
         queue=[];pending=nil;armed=false;remaining=0
         guard connected else {
             if cardputerStartup.active {disconnect()}
             return
         }
+        if dashboardOnly {controlMode = .waitingForStop}
         pending="stop";sentAt=now;log("→ stop")
         if !link.write("stop") {failed("Unable to send STOP")}
     }
@@ -232,29 +251,32 @@ final class Dashboard:ObservableObject {
         guard allowed.contains(verb) else {log("REJECTED  Unknown command");return}
         if verb=="stop" {stop();return}
         guard connected else {log("REJECTED  Connect USB first");return}
+        guard controlMode.allows(text) else {log("REJECTED  Dashboard only · reconnect controls first");return}
         if !["ping","status","arm","quit","info"].contains(verb) && !armed {log("REJECTED  Arm the device before pointer input");return}
         guard queue.count<12 else {log("REJECTED  Command queue full");return}
         queue.append(text);if input==nil {command=""};pump()
     }
     private func pump() {
         guard connected || cardputerStartup.active,pending==nil,!queue.isEmpty else {return}
-        let item=queue.removeFirst();pending=item;sentAt=now
+        let item=queue.removeFirst()
+        guard controlMode.allows(item) else {log("REJECTED  Controls disconnected");return}
+        pending=item;sentAt=now
         if !item.hasPrefix("host ") && !item.hasPrefix("observe ") && !item.hasPrefix("viewport ") && item != "status" {log("→ "+item)}
         if !link.write(item) {failed("USB write failed")}
     }
     private func received(_ line:String) {
         guard line.hasPrefix("OK ") || line.hasPrefix("ERR ") else {log(line);return}
         lastReply=now
-        if line=="OK ARMED",connected,pending=="arm" {armed=true;armDeadline=now+60}
+        if line=="OK ARMED",controlAvailable,pending=="arm" {armed=true;armDeadline=now+60}
         if line=="OK STOP" || line=="OK QUIT" {armed=false;remaining=0;buttons=0}
         if line.hasPrefix("OK HID=") {
             for field in line.split(separator:" ") {
                 let pair=field.split(separator:"=");guard pair.count==2 else{continue}
                 if pair[0]=="HID" {hid=pair[1]=="1"}
-                if pair[0]=="ARMED", connected {armed=pair[1]=="1"}
-                if pair[0]=="BUTTONS", connected {buttons=Int(pair[1]) ?? 0}
+                if pair[0]=="ARMED", controlAvailable {armed=pair[1]=="1"}
+                if pair[0]=="BUTTONS", controlAvailable {buttons=Int(pair[1]) ?? 0}
             }
-            if connected {connectionMessage=hid ? "\(deviceName) linked · device responding" : "Device linked · HID not ready"}
+            if controlAvailable {connectionMessage=hid ? "\(deviceName) linked · device responding" : "Device linked · HID not ready"}
         }
         if line.hasPrefix("OK BRIDGE=") {deviceVersion=String(line.dropFirst(10));mirrorSupported=true;observationSupported=(link.isFlipper || deviceVersion.compare("1.2.1",options:.numeric) != .orderedAscending);viewportSupported=(link.isFlipper || deviceVersion.compare("1.2.2",options:.numeric) != .orderedAscending)}
         if line.hasPrefix("ERR disarmed") {armed=false;remaining=0}
@@ -278,6 +300,31 @@ final class Dashboard:ObservableObject {
             }
             if verb=="status" && !CardputerStartup.safeStatus(line) {
                 _=link.write("stop");failed("Cardputer did not confirm HID ready and disarmed · reconnect required");return
+            }
+        }
+        if dashboardOnly {
+            if verb=="stop" {
+                guard controlMode.acknowledgeStop(line) else {
+                    failed("STOP not verified · dashboard disconnected");return
+                }
+                queue.insert("status",at:0)
+            } else if verb=="status" {
+                let enteringDashboard=controlMode == .waitingForStatus
+                guard controlMode.confirmStatus(line) else {
+                    _=link.write("stop")
+                    failed("Unsafe device status · dashboard disconnected");return
+                }
+                if enteringDashboard {
+                    // Seed all read-only channels even when the physical mouse has not moved.
+                    observationDirty=true;viewportDirty=true
+                    lastHost="";lastMirror=0;lastObservationSent=0
+                }
+                connectionMessage="Dashboard only · controls disconnected"
+            } else if controlMode == .dashboard,
+                      (verb=="host" || verb=="observe"),
+                      line=="OK "+verb.uppercased(),
+                      dashboardAcknowledged.insert(verb).inserted {
+                log(verb=="host" ? "DASHBOARD  \(deviceName) acknowledged X/Y" : "DASHBOARD  \(deviceName) acknowledged physical mouse state")
             }
         }
         if !["host","observe","viewport"].contains(verb) {roundTrip=Int((now-sentAt)*1000)}
